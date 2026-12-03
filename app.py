@@ -94,8 +94,8 @@ def swatches(items):
 st.sidebar.title("SAM-Heat")
 st.sidebar.caption("Urban heat hotspots in Dubai from satellite data, 2019 vs 2025")
 SCALE_LAYERS = {
-    "Scale: coarse 270 m": ("scale_coarse_270.tif", "Day 2025 temperature averaged to 270 m (the coarse input)"),
-    "Scale: sharpened 90 m": ("scale_sharp_90.tif", "Day 2025, 270 m sharpened to 90 m from surface types"),
+    "Scale: coarse ~800 m": ("scale_coarse.tif", "Day 2025 temperature averaged to about 800 m (the coarse input)"),
+    "Scale: sharpened 90 m": ("scale_sharp_90.tif", "Day 2025, ~800 m sharpened to 90 m from surface types"),
     "Scale: real 90 m": ("scale_truth_90.tif", "Day 2025, real Landsat temperature at 90 m (to compare)"),
 }
 layer = st.sidebar.radio("Map layer", ["Surface temperature", "Temperature change 2019→2025",
@@ -380,20 +380,23 @@ with q:
 st.markdown("---")
 st.subheader("Thermal mixture, aggregation and sharpening")
 if SCALE:
+    cm, fm = SCALE.get("coarse_m", 810), SCALE.get("fine_m", 90)
     st.markdown(
         "A satellite thermal pixel is a **mixture** of the surfaces inside it. Going from fine to coarse "
         "(**aggregation**) must average heat *radiation*, not temperatures. Going from coarse to fine "
         "(**disaggregation** or sharpening) uses what is on the ground to split each coarse pixel back up. "
-        "Here the 270 m map is sharpened to 90 m using only the five surface types; SAM-Heat will do the same "
-        "from 0.5 m photos.")
+        f"Here a {cm} m map is sharpened to {fm} m using only the five surface types; SAM-Heat will do the same "
+        "from 0.5 m photos. Scores are for land only.")
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Just enlarging 270 m → 90 m (R²)", f"{SCALE['r2_upsampled']:.2f}",
+    k1.metric(f"Just enlarging {cm} m → {fm} m (R²)", f"{SCALE['r2_upsampled']:.2f}",
               help=f"Typical error {SCALE['rmse_upsampled']:.2f} °C")
-    k2.metric("Sharpened with surface types (R²)", f"{SCALE['r2_sharpened']:.2f}",
-              f"{SCALE['r2_sharpened'] - SCALE['r2_upsampled']:+.2f}",
-              help=f"Typical error {SCALE['rmse_sharpened']:.2f} °C")
-    k3.metric("Error, sharpened 90 m", f"{SCALE['rmse_sharpened']:.2f} °C",
-              f"{SCALE['rmse_sharpened'] - SCALE['rmse_upsampled']:+.2f} °C", delta_color="inverse")
+    if "r2_types" in SCALE:
+        k2.metric("Surface types alone (R²)", f"{SCALE['r2_types']:.2f}",
+                  help=f"No coarse temperature used. Typical error {SCALE['rmse_types']:.2f} °C")
+    k3.metric("Sharpened: surface types + coarse map (R²)", f"{SCALE['r2_sharpened']:.2f}",
+              f"{SCALE['r2_sharpened'] - SCALE['r2_upsampled']:+.2f} vs enlarging",
+              help=f"Typical error {SCALE['rmse_sharpened']:.2f} °C "
+                   f"({SCALE['rmse_sharpened'] - SCALE['rmse_upsampled']:+.2f} °C vs enlarging)")
     k4.metric("Temperature vs radiance averaging, 270 m", f"{SCALE['aggdiff_mean_abs_270']:.3f} °C",
               help=f"Mean difference; up to {SCALE['aggdiff_max_abs_270']:.2f} °C at mixed pixels")
 
@@ -402,12 +405,15 @@ if SCALE:
     hh, ww = day["2025"].shape
     win = (slice(hh // 2 - hh // 5, hh // 2 + hh // 5), slice(ww // 2 - ww // 5, ww // 2 + ww // 5))
     cols = st.columns(3)
-    for col, (name, label) in zip(cols, [("scale_coarse_270.tif", "Coarse input, 270 m"),
+    for col, (name, label) in zip(cols, [("scale_coarse.tif", f"Coarse input, ~{cm} m"),
                                          ("scale_sharp_90.tif", "Sharpened to 90 m"),
                                          ("scale_truth_90.tif", "Real Landsat, 90 m")]):
         col.image(rgba_continuous(load(name)[0][win], vmin, vmax, "inferno"), caption=label, width="stretch")
+    st.caption("Note: Landsat's thermal band is about 100 m in reality, so the 'real' 90 m map has little "
+               "fine detail to recover. SAM-Heat's 0.5 m maps will be checked by adding them up to satellite "
+               "pixels and against ground temperature measurements.")
     st.caption(f"Day 2025, central Dubai, same colour scale ({vmin:.0f}–{vmax:.0f} °C). Surface-type "
-               f"temperatures fitted at 270 m: " + ", ".join(
+               f"temperatures fitted at {cm} m: " + ", ".join(
                    f"{n.lower()} {t:.1f} °C" for n, t in zip(CLASSES, SCALE["class_temps_c"]) if t is not None) +
                ". Click the map to see the mixture inside any pixel.")
 else:

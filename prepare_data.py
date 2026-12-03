@@ -187,50 +187,58 @@ def fractions(k):
                      for i in range(5)], axis=-1)
 
 
-simple3, truth3 = aggregate(3)       # ~90 m  (about the size of a Landsat thermal pixel)
-simple9, coarse9 = aggregate(9)      # ~270 m (the coarse input)
+KF, KC = 3, 27                       # fine ~90 m (about one Landsat thermal pixel), coarse ~800 m
+simple3, truth3 = aggregate(KF)      # the "real" fine map
+simple9, coarse9 = aggregate(9)      # 270 m, used for the averaging comparison
+_, coarseC = aggregate(KC)           # the coarse input for sharpening
+coarse_m, fine_m = round(KC * 30, -1), KF * 30
 
-# Fit surface-type temperatures at the coarse scale: T_270 ~ sum(fraction_i * a_i)
-F9 = fractions(9)
-v = np.isfinite(coarse9) & np.isfinite(F9).all(-1)
-present = F9[v].sum(0) > 20                  # leave out surface types that barely occur
+# Fit surface-type temperatures at the coarse scale: T_coarse ~ sum(fraction_i * a_i)
+FC = fractions(KC)
+v = np.isfinite(coarseC) & np.isfinite(FC).all(-1)
+present = FC[v].sum(0) > 5                   # leave out surface types that barely occur
 a_cls = np.full(5, np.nan)
-a_cls[present] = np.linalg.lstsq(F9[v][:, present], coarse9[v], rcond=None)[0]
+a_cls[present] = np.linalg.lstsq(FC[v][:, present], coarseC[v], rcond=None)[0]
 
-# Sharpen 270 m -> 90 m, then add back each coarse pixel's leftover so the coarse average is kept
-F3 = fractions(3)
-pred3 = (F3[..., present] * a_cls[present]).sum(-1)
-resid9 = coarse9 - block_mean(pred3, 3)
-sharp3 = pred3 + up(resid9, 3, pred3.shape)
-base3 = up(coarse9, 3, pred3.shape)
+# Sharpen coarse -> 90 m, then add back each coarse pixel's leftover so the coarse average is kept
+F3 = fractions(KF)
+pred3 = (F3[..., present] * a_cls[present]).sum(-1)          # surface types alone
+ratio = KC // KF
+residC = coarseC - block_mean(pred3, ratio)
+sharp3 = pred3 + up(residC, ratio, pred3.shape)              # sharpened
+base3 = up(coarseC, ratio, pred3.shape)                      # just enlarged
+land3 = F3[..., 0] < 0.5                                     # score on land only (sea would inflate R2)
 
 
 def score(pred, truth):
-    m = np.isfinite(pred) & np.isfinite(truth)
+    m = np.isfinite(pred) & np.isfinite(truth) & land3
     err = pred[m] - truth[m]
     return 1 - np.sum(err ** 2) / np.sum((truth[m] - truth[m].mean()) ** 2), float(np.sqrt(np.mean(err ** 2)))
 
 
 r2_base, rmse_base = score(base3, truth3)
+r2_types, rmse_types = score(pred3, truth3)
 r2_sharp, rmse_sharp = score(sharp3, truth3)
 d3, d9 = truth3 - simple3, coarse9 - simple9
 
 full = (H, W)
-write("scale_coarse_270.tif", up(coarse9, 9, full))
-write("scale_sharp_90.tif", up(sharp3, 3, full))
-write("scale_truth_90.tif", up(truth3, 3, full))
+write("scale_coarse.tif", up(coarseC, KC, full))
+write("scale_sharp_90.tif", up(sharp3, KF, full))
+write("scale_truth_90.tif", up(truth3, KF, full))
 write("scale_aggdiff_270.tif", up(d9, 9, full))
 json.dump({
+    "coarse_m": int(coarse_m), "fine_m": int(fine_m),
     "class_temps_c": [None if np.isnan(x) else round(float(x), 2) for x in a_cls],
     "emissivity": EPS.tolist(),
     "r2_upsampled": round(float(r2_base), 3), "rmse_upsampled": round(rmse_base, 2),
+    "r2_types": round(float(r2_types), 3), "rmse_types": round(rmse_types, 2),
     "r2_sharpened": round(float(r2_sharp), 3), "rmse_sharpened": round(rmse_sharp, 2),
     "aggdiff_mean_abs_90": round(float(np.nanmean(np.abs(d3))), 3),
     "aggdiff_mean_abs_270": round(float(np.nanmean(np.abs(d9))), 3),
     "aggdiff_max_abs_270": round(float(np.nanmax(np.abs(d9))), 2),
 }, open(OUT / "scale_results.json", "w"), indent=1)
-print(f"  sharpening 270 m -> 90 m: R2 {r2_base:.2f} (just enlarged) -> {r2_sharp:.2f} (sharpened), "
-      f"error {rmse_base:.2f} -> {rmse_sharp:.2f} C")
+print(f"  {coarse_m:.0f} m -> {fine_m} m on land: just enlarged R2 {r2_base:.2f} ({rmse_base:.2f} C), "
+      f"surface types alone R2 {r2_types:.2f} ({rmse_types:.2f} C), sharpened R2 {r2_sharp:.2f} ({rmse_sharp:.2f} C)")
 print(f"  temperature vs radiance averaging at 270 m: mean difference {np.nanmean(np.abs(d9)):.3f} C, "
       f"max {np.nanmax(np.abs(d9)):.2f} C")
 
