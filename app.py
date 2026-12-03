@@ -19,6 +19,8 @@ from streamlit_folium import st_folium
 
 st.set_page_config(page_title="SAM-Heat | Dubai urban heat", layout="wide")
 DATA = Path(__file__).resolve().parent / "app_data"
+if not DATA.exists():                      # data files uploaded next to app.py instead
+    DATA = Path(__file__).resolve().parent
 
 CLASSES = ["Water", "Vegetation", "Sand", "Bright built-up", "Dark built-up"]
 CLASS_COLORS = ["#3b7dd8", "#4a9b5a", "#d9a441", "#b8b8b8", "#5b4b44"]
@@ -116,27 +118,10 @@ cls = {y: load(f"class_{y}.tif")[0] for y in YEARS}
 temps = day if tod == "day" else night
 _, BOUNDS, TR = load("day_2025.tif")
 
-dm, nm = class_means(day[year], cls[year]), class_means(night[year], cls[year])
-hot, warm = int(np.nanargmax(dm)), int(np.nanargmax(nm))
-st.markdown(
-    f"In {year}, **{CLASSES[hot].lower()}** was the hottest surface by day (**{dm[hot]:.1f} °C**), "
-    f"but **{CLASSES[warm].lower()}** stayed warmest at night (**{nm[warm]:.1f} °C**). "
-    f"Surface types differed by **{np.nanmax(dm) - np.nanmin(dm):.1f} °C** by day and only "
-    f"**{np.nanmax(nm) - np.nanmin(nm):.1f} °C** at night.")
-
-# ---------------- metrics ----------------
-c1, c2, c3, c4 = st.columns(4)
-c1.metric(f"Mean {tod} temperature, {year}", f"{np.nanmean(temps[year]):.1f} °C",
-          f"{np.nanmean(temps['2025']) - np.nanmean(temps['2019']):+.1f} °C vs 2019" if year == "2025" else None,
-          delta_color="inverse")
+area = st.sidebar.radio("Figures and charts cover", ["Area shown on the map", "Whole study area"])
+summary_box = st.container()      # filled in after the map, once we know which area is shown
+metric_box = st.container()
 ch_name = f"change_{tod}.tif"
-if exists(ch_name):
-    ch = load(ch_name)[0]
-    land = np.isfinite(ch)
-    share = {v: 100 * np.sum(ch[land] == v) / land.sum() for v in CHANGE}
-    c2.metric(f"Persistent {tod} hotspots", f"{share[1]:.1f}% of land")
-    c3.metric(f"Emerging {tod} hotspots", f"{share[2]:.1f}% of land")
-    c4.metric(f"Disappearing {tod} hotspots", f"{share[3]:.1f}% of land")
 
 # ---------------- thermal mixture helpers ----------------
 SCALE = json.loads((DATA / "scale_results.json").read_text()) if exists("scale_results.json") else None
@@ -243,7 +228,7 @@ with left:
         "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
         attr="Esri", name="Place names (English)", overlay=True, control=True).add_to(m)
     folium.LayerControl().add_to(m)
-    out = st_folium(m, height=560, returned_objects=["last_clicked"], key="map")
+    out = st_folium(m, height=560, returned_objects=["last_clicked", "bounds"], key="map")
 
 with right:
     st.subheader("At this point")
@@ -267,11 +252,56 @@ with right:
             st.write("Outside the study area.")
 
 # ---------------- charts ----------------
+# ---------------- area the figures cover ----------------
+WIN, area_label = (slice(None), slice(None)), "whole study area"
+bnds = (out or {}).get("bounds") or {}
+sw, ne = bnds.get("_southWest") or {}, bnds.get("_northEast") or {}
+if area.startswith("Area") and sw.get("lat") is not None and ne.get("lat") is not None:
+    ra, ca = rowcol(TR, sw["lng"], ne["lat"])     # top-left
+    rb, cb = rowcol(TR, ne["lng"], sw["lat"])     # bottom-right
+    hh, ww = day["2025"].shape
+    ra, rb = max(0, min(ra, rb)), min(hh, max(ra, rb) + 1)
+    ca, cb = max(0, min(ca, cb)), min(ww, max(ca, cb) + 1)
+    if rb - ra > 5 and cb - ca > 5:
+        WIN = (slice(ra, rb), slice(ca, cb))
+        km2 = (rb - ra) * (cb - ca) * abs(TR.a) * 111.32 * np.cos(np.radians(25.15)) * abs(TR.e) * 110.57
+        area_label = f"area shown on the map (about {km2:,.0f} km²)"
+
+dm = class_means(day[year][WIN], cls[year][WIN])
+nm = class_means(night[year][WIN], cls[year][WIN])
+with summary_box:
+    if np.all(np.isnan(dm)) or np.all(np.isnan(nm)):
+        st.markdown(f"No land data in the {area_label}. Zoom out or move the map.")
+    else:
+        hot, warm = int(np.nanargmax(dm)), int(np.nanargmax(nm))
+        st.markdown(
+            f"In the **{area_label}**, {year}: **{CLASSES[hot].lower()}** was the hottest surface by day "
+            f"(**{dm[hot]:.1f} °C**), but **{CLASSES[warm].lower()}** stayed warmest at night "
+            f"(**{nm[warm]:.1f} °C**). Surface types differed by **{np.nanmax(dm) - np.nanmin(dm):.1f} °C** "
+            f"by day and only **{np.nanmax(nm) - np.nanmin(nm):.1f} °C** at night.")
+with metric_box:
+    c1, c2, c3, c4 = st.columns(4)
+    t_now, t_then = temps[year][WIN], temps["2019"][WIN]
+    if np.isfinite(t_now).any():
+        c1.metric(f"Mean {tod} temperature, {year}", f"{np.nanmean(t_now):.1f} °C",
+                  f"{np.nanmean(temps['2025'][WIN]) - np.nanmean(t_then):+.1f} °C vs 2019" if year == "2025" else None,
+                  delta_color="inverse")
+    if exists(ch_name):
+        ch = load(ch_name)[0][WIN]
+        land = np.isfinite(ch)
+        if land.any():
+            share = {v: 100 * np.sum(ch[land] == v) / land.sum() for v in CHANGE}
+            c2.metric(f"Persistent {tod} hotspots", f"{share[1]:.1f}% of land")
+            c3.metric(f"Emerging {tod} hotspots", f"{share[2]:.1f}% of land")
+            c4.metric(f"Disappearing {tod} hotspots", f"{share[3]:.1f}% of land")
+    st.caption(f"Figures and charts below cover the {area_label}. Change this in the sidebar.")
+
 st.markdown("---")
 a, b = st.columns(2)
 
 with a:
     st.subheader(f"Day vs night by surface type, {year}")
+    st.caption(f"Covers the {area_label}.")
     order = np.argsort(dm)
     fig = go.Figure()
     for i in order:
@@ -289,7 +319,7 @@ with a:
 
 with b:
     st.subheader(f"What changed the {tod} temperature? Land-cover transitions")
-    c19, c25, d = cls["2019"], cls["2025"], temps["2025"] - temps["2019"]
+    c19, c25, d = cls["2019"][WIN], cls["2025"][WIN], (temps["2025"] - temps["2019"])[WIN]
     ok = np.isfinite(c19) & np.isfinite(c25) & np.isfinite(d)
     same = ok & (c19 == c25)
     baseline = float(np.nanmean(d[same]))   # weather difference between years
