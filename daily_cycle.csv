@@ -1,0 +1,26 @@
+period,order,slot,surface,temp_c,pixels
+2019,0,Morning,Water,31.6,8678
+2019,0,Morning,Vegetation,32.33,58226
+2019,0,Morning,Sand,34.21,1309137
+2019,0,Morning,Bright built-up,33.37,295383
+2019,0,Morning,Dark built-up,33.49,29923
+2019,2,Afternoon,Water,37.8,7941
+2019,2,Afternoon,Vegetation,39.94,63396
+2019,2,Afternoon,Sand,42.23,1312874
+2019,2,Afternoon,Bright built-up,40.38,297110
+2019,2,Afternoon,Dark built-up,40.88,29945
+2019,3,Evening,Water,31.09,8429
+2019,3,Evening,Vegetation,30.53,45536
+2019,3,Evening,Sand,30.33,1119034
+2019,3,Evening,Bright built-up,31.03,269692
+2019,3,Evening,Dark built-up,31.25,26434
+2019,4,Night,Water,30.18,10155
+2019,4,Night,Vegetation,28.45,62907
+2019,4,Night,Sand,28.24,1054131
+2019,4,Night,Bright built-up,29.13,300693
+2019,4,Night,Dark built-up,29.49,31041
+2025,2,Afternoon,Water,39.27,7151
+2025,2,Afternoon,Vegetation,43.22,71647
+2025,2,Afternoon,Sand,45.24,1132046
+2025,2,Afternoon,Bright built-up,44.09,456036
+2025,2,Afternoon,Dark built-up,43.5,53010
